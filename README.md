@@ -1,8 +1,20 @@
 # SkillConnect – Course Registration Platform
 
-SkillConnect is a small full-stack application where **students** can browse training courses and register for them, and **administrators** can add, update and delete courses.
+> A full-stack online course registration platform built with **React**, **Spring Boot microservices**, **Spring Cloud Gateway**, **Spring Data JPA**, **PostgreSQL** and **JWT** authentication.
 
-It is built as a **React** frontend talking to **Spring Boot microservices** through a **Spring Cloud API Gateway**, with **Spring Data JPA** and **PostgreSQL**, secured with **JWT** authentication.
+SkillConnect lets **students** browse training courses, search by name or category, view course details, enroll and track their enrollments. **Administrators** manage the course catalogue from a dashboard where they can add, update and delete courses and see how many students are in each course.
+
+The backend is split into independent microservices (**Auth**, **Course** and **Enrollment**) behind an **API Gateway**. Each service owns its own table. Before saving an enrollment, the Enrollment Service checks with the Course Service over REST that the course exists.
+
+**Highlights**
+- 3 Spring Boot microservices + API Gateway, with layered `controller → service → repository` design
+- JWT login with BCrypt-hashed passwords and `STUDENT` / `ADMIN` role-based access
+- REST call from the Enrollment Service to the Course Service, with clear 404 / 409 / 503 handling
+- Validation on both the React forms and the backend (Bean Validation), with consistent JSON error responses
+- 67 automated tests (50 backend: JUnit 5 + Mockito + MockMvc; 17 frontend: Vitest + React Testing Library)
+- Full documentation: [API reference](docs/API.md), [test cases & results](docs/TEST_CASES.md), [database script](database/schema.sql), [screenshots](docs/screenshots), [project description](docs/PROJECT_DESCRIPTION.md)
+
+**Contents:** [Technology stack](#1-technology-stack) · [Project structure](#2-project-structure) · [Features](#3-features) · [Running locally](#4-running-the-project-locally) · [Demo flow](#5-suggested-demo-flow) · [Database](#6-database-design) · [Security](#7-security-design) · [Testing](#8-testing) · [Screenshots](#9-screenshots)
 
 ```
 React (Vite, port 5173)
@@ -81,67 +93,117 @@ Each microservice follows the same layered structure: `controller → service �
 - Consistent JSON error responses (`400/401/403/404/409/503`) shown as error messages in the UI
 - Success messages after register, enroll, add/update/delete course, cancel enrollment
 
-## 4. Running the project
+## 4. Running the project locally
 
 ### Prerequisites
-- Java 17+, Maven 3.9+
-- Node.js 18+ (tested with Node 20)
-- PostgreSQL 13+ (or use the `h2` profile below to run without a database)
 
-### Step 1 – Database (PostgreSQL)
+| Tool | Version | Check with |
+|------|---------|------------|
+| Java (JDK) | 17 or newer | `java -version` |
+| Maven | 3.9 or newer | `mvn -v` |
+| Node.js | 18 or newer (tested with 20) | `node -v` |
+| PostgreSQL | 13 or newer (tested with 15) | optional: use the [H2 option](#no-postgresql-run-with-an-in-memory-database) instead |
+
+**Installing Maven on Windows:** the easiest way is [Chocolatey](https://chocolatey.org/). In an *Administrator* PowerShell, run `choco install maven -y`, then open a new terminal. Without Chocolatey, download the binary zip from [maven.apache.org](https://maven.apache.org/download.cgi), unzip it (for example to `C:\tools\maven`) and add its `bin` folder to `PATH`.
+
+### Ports used
+
+| Component | URL |
+|-----------|-----|
+| Frontend (Vite) | http://localhost:5173 |
+| API Gateway | http://localhost:8080 |
+| Auth Service | http://localhost:8081 |
+| Course Service | http://localhost:8082 |
+| Enrollment Service | http://localhost:8083 |
+
+### Step 1 – Create the database (one time)
 ```powershell
 psql -U postgres -c "CREATE DATABASE skillconnect;"
-psql -U postgres -d skillconnect -f database/schema.sql   # optional – services also create the tables
 ```
-The services connect to `jdbc:postgresql://localhost:5432/skillconnect` as `postgres`. Override with environment variables:
+If `psql` is not on your `PATH`, use its full path, for example `& "C:\Program Files\PostgreSQL\15\bin\psql.exe" -U postgres -c "CREATE DATABASE skillconnect;"`.
 
-| Variable       | Default                                             |
-|----------------|-----------------------------------------------------|
-| `DB_URL`       | `jdbc:postgresql://localhost:5432/skillconnect`     |
-| `DB_USERNAME`  | `postgres`                                          |
-| `DB_PASSWORD`  | `postgres`                                          |
-| `JWT_SECRET`   | a development secret (set a long random value in production; must be the same for all services) |
+You don't need to create the tables. The services create them automatically on first start (`ddl-auto=update`) and add the demo accounts and six sample courses. [database/schema.sql](database/schema.sql) is there if you want to create them by hand:
+```powershell
+psql -U postgres -d skillconnect -f database/schema.sql
+```
 
-### Step 2 – Backend
-Build once (also runs all backend tests):
+### Step 2 – Build the backend (one time, and again after code changes)
 ```powershell
 cd backend
 mvn clean install
 ```
-Start the four services – either with the helper script (opens one window per service):
+This compiles all modules and runs the 50 backend tests on an in-memory H2 database, so PostgreSQL isn't needed for this step. It should end with `BUILD SUCCESS`.
+
+### Step 3 – Start the backend services
+From the project root, set your PostgreSQL password and run the helper script. It opens one window per service:
 ```powershell
 $env:DB_PASSWORD = "your-postgres-password"
 .\scripts\start-backend.ps1
 ```
-or manually, each in its own terminal:
+Wait about 30–40 seconds until each window shows `Started ...Application`.
+
+If PowerShell refuses to run the script ("running scripts is disabled"), allow scripts for the current window only and run the script again:
+```powershell
+Set-ExecutionPolicy -Scope Process Bypass
+```
+
+**Or start the services by hand**, each in its own terminal (set `$env:DB_PASSWORD` in each one):
 ```powershell
 cd backend/auth-service;       mvn spring-boot:run
 cd backend/course-service;     mvn spring-boot:run
 cd backend/enrollment-service; mvn spring-boot:run
 cd backend/api-gateway;        mvn spring-boot:run
 ```
-**No PostgreSQL?** Use the in-memory H2 profile (data is lost on restart):
+
+#### Configuration (environment variables)
+
+| Variable | Default | Used by |
+|----------|---------|---------|
+| `DB_URL` | `jdbc:postgresql://localhost:5432/skillconnect` | auth, course, enrollment |
+| `DB_USERNAME` | `postgres` | auth, course, enrollment |
+| `DB_PASSWORD` | `postgres` | auth, course, enrollment |
+| `JWT_SECRET` | development secret | auth, course, enrollment. It must be the same in all three; use a long random value outside development |
+| `COURSE_SERVICE_URL` | `http://localhost:8082` | enrollment, gateway |
+| `FRONTEND_ORIGIN` | `http://localhost:5173` | gateway (CORS) |
+
+#### No PostgreSQL? Run with an in-memory database
+For a quick demo, skip Step 1 and start the services with the `h2` profile. Data is lost when the services stop.
 ```powershell
 .\scripts\start-backend.ps1 -SpringProfile h2
-# or: mvn spring-boot:run "-Dspring-boot.run.profiles=h2"
 ```
+(Manual equivalent: `mvn spring-boot:run "-Dspring-boot.run.profiles=h2"` in each service folder. The gateway doesn't need it.)
 
-### Step 3 – Frontend
+### Step 4 – Start the frontend
+In a new terminal:
 ```powershell
 cd frontend
 npm install
 npm run dev
 ```
-Open **http://localhost:5173**.
+Open **http://localhost:5173**. The Vite dev server forwards every `/api` call to the API Gateway on port 8080.
 
-### Demo accounts (created automatically on first start)
+### Step 5 – Log in
 
 | Role    | Email                      | Password      |
 |---------|----------------------------|---------------|
 | Admin   | `admin@skillconnect.com`   | `Admin@123`   |
 | Student | `student@skillconnect.com` | `Student@123` |
 
-New users who register are always created as `STUDENT`. Six sample courses are inserted when the courses table is empty.
+These demo accounts are created automatically on first start. Anyone who registers through the app becomes a `STUDENT`.
+
+### Stopping
+Close the four backend windows (or press `Ctrl+C` in each) and press `Ctrl+C` in the frontend terminal.
+
+### Troubleshooting
+
+| Problem | Cause / fix |
+|---------|-------------|
+| `password authentication failed for user "postgres"` | `DB_PASSWORD` is wrong, or wasn't set in the window that started the services. |
+| `database "skillconnect" does not exist` | Run Step 1, or use the `h2` profile. |
+| `Port 8080 (or 8081–8083) was already in use` | Another program, or an earlier run of a service, is using the port. Close it and start again. |
+| `mvn` is not recognized | Maven isn't installed or isn't on `PATH`. Open a new terminal after installing it. |
+| The UI says "Cannot reach the server" or shows a 502/503 error | The backend services are still starting or one has stopped. Check that all four windows show `Started`. |
+| Logged out unexpectedly | The JWT expired (24 h by default), or services were restarted with a different `JWT_SECRET`. Log in again. |
 
 ## 5. Suggested demo flow
 
