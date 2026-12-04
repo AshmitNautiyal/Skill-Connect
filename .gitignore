@@ -24,3 +24,6 @@ Thumbs.db
 
 # Local secrets
 .env
+
+# Claude Code (local only)
+.claude/
